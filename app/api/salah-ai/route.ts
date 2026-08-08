@@ -1,12 +1,10 @@
 import OpenAI from "openai";
 import { NextResponse } from "next/server";
-import { GUIDE, answerFromKnowledge, sanitizeMessages, type ChatMessage } from "@/lib/salah-ai";
+import { GUIDE, sanitizeMessages, type ChatMessage } from "@/lib/salah-ai";
+import { NO_STORE, jsonError, knowledgeFallback } from "@/lib/http";
 import { RATE_LIMIT_WINDOW_MS, clientKey, rateLimited } from "@/lib/rate-limit";
 
-type FallbackReason = "not_configured" | "empty_response" | "upstream_error";
-
 const MAX_BODY_BYTES = 32 * 1024;
-const NO_STORE = { "cache-control": "no-store" } as const;
 
 function logFailure(context: string, error: unknown): void {
   if (error instanceof OpenAI.APIError) {
@@ -21,40 +19,32 @@ function logFailure(context: string, error: unknown): void {
   console.error(`[salah-ai] ${context}`, error);
 }
 
-function knowledgeFallback(question: string, reason: FallbackReason) {
-  return NextResponse.json(
-    { text: answerFromKnowledge(question), fallback: true, reason },
-    { headers: NO_STORE }
-  );
-}
-
 export async function POST(request: Request) {
   if (rateLimited(clientKey(request))) {
-    return NextResponse.json(
-      { error: "Too many requests. Please wait a moment and try again." },
-      { status: 429, headers: { ...NO_STORE, "retry-after": String(RATE_LIMIT_WINDOW_MS / 1000) } }
-    );
+    return jsonError("Too many requests. Please wait a moment and try again.", 429, {
+      "retry-after": String(RATE_LIMIT_WINDOW_MS / 1000)
+    });
   }
 
   if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) {
-    return NextResponse.json({ error: "Request body is too large." }, { status: 413, headers: NO_STORE });
+    return jsonError("Request body is too large.", 413);
   }
 
   let messages: ChatMessage[];
   try {
     const raw = await request.text();
     if (raw.length > MAX_BODY_BYTES) {
-      return NextResponse.json({ error: "Request body is too large." }, { status: 413, headers: NO_STORE });
+      return jsonError("Request body is too large.", 413);
     }
     const body = JSON.parse(raw) as { messages?: unknown };
     messages = sanitizeMessages(body?.messages);
   } catch (error) {
     logFailure("could not read the request body", error);
-    return NextResponse.json({ error: "Could not read the request body." }, { status: 400, headers: NO_STORE });
+    return jsonError("Could not read the request body.", 400);
   }
 
   if (!messages.length) {
-    return NextResponse.json({ error: "Please enter a question." }, { status: 400, headers: NO_STORE });
+    return jsonError("Please enter a question.", 400);
   }
 
   const lastMessage = messages[messages.length - 1].content;
@@ -84,10 +74,7 @@ export async function POST(request: Request) {
     logFailure("model call failed", error);
 
     if (error instanceof OpenAI.APIError && (error.status === 401 || error.status === 403)) {
-      return NextResponse.json(
-        { error: "Salah AI is misconfigured. Please check the server credentials." },
-        { status: 503, headers: NO_STORE }
-      );
+      return jsonError("Salah AI is misconfigured. Please check the server credentials.", 503);
     }
 
     return knowledgeFallback(lastMessage, "upstream_error");
