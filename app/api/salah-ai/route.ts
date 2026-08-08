@@ -1,7 +1,10 @@
 import OpenAI from "openai";
 import { NextResponse } from "next/server";
 import { GUIDE, sanitizeMessages, type ChatMessage } from "@/lib/salah-ai";
-import { jsonError, knowledgeFallback } from "@/lib/http";
+import { NO_STORE, jsonError, knowledgeFallback } from "@/lib/http";
+import { RATE_LIMIT_WINDOW_MS, clientKey, rateLimited } from "@/lib/rate-limit";
+
+const MAX_BODY_BYTES = 32 * 1024;
 
 function logFailure(context: string, error: unknown): void {
   if (error instanceof OpenAI.APIError) {
@@ -17,9 +20,23 @@ function logFailure(context: string, error: unknown): void {
 }
 
 export async function POST(request: Request) {
+  if (rateLimited(clientKey(request))) {
+    return jsonError("Too many requests. Please wait a moment and try again.", 429, {
+      "retry-after": String(RATE_LIMIT_WINDOW_MS / 1000)
+    });
+  }
+
+  if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) {
+    return jsonError("Request body is too large.", 413);
+  }
+
   let messages: ChatMessage[];
   try {
-    const body = (await request.json()) as { messages?: unknown };
+    const raw = await request.text();
+    if (raw.length > MAX_BODY_BYTES) {
+      return jsonError("Request body is too large.", 413);
+    }
+    const body = JSON.parse(raw) as { messages?: unknown };
     messages = sanitizeMessages(body?.messages);
   } catch (error) {
     logFailure("could not read the request body", error);
@@ -52,7 +69,7 @@ export async function POST(request: Request) {
       return knowledgeFallback(lastMessage, "empty_response");
     }
 
-    return NextResponse.json({ text });
+    return NextResponse.json({ text }, { headers: NO_STORE });
   } catch (error) {
     logFailure("model call failed", error);
 

@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   FALLBACK_DEFAULT,
   FALLBACK_INTRO,
+  MAX_CONVERSATION_LENGTH,
   MAX_MESSAGE_LENGTH,
+  MAX_MESSAGES,
   SENSITIVE_NOTICE,
   answerFromKnowledge,
   isSensitiveQuestion,
@@ -48,6 +50,26 @@ describe("sanitizeMessages", () => {
   it("caps content at MAX_MESSAGE_LENGTH characters", () => {
     const [message] = sanitizeMessages([{ role: "user", content: "a".repeat(MAX_MESSAGE_LENGTH + 500) }]);
     expect(message.content).toHaveLength(MAX_MESSAGE_LENGTH);
+  });
+
+  it("keeps only the most recent MAX_MESSAGES turns", () => {
+    const input = Array.from({ length: MAX_MESSAGES + 5 }, (_, index) => ({
+      role: "user" as const,
+      content: `turn ${index}`
+    }));
+    const result = sanitizeMessages(input);
+    expect(result).toHaveLength(MAX_MESSAGES);
+    expect(result[0].content).toBe("turn 5");
+    expect(result[result.length - 1].content).toBe(`turn ${MAX_MESSAGES + 4}`);
+  });
+
+  it("drops the oldest turns once the conversation exceeds MAX_CONVERSATION_LENGTH", () => {
+    const long = "a".repeat(MAX_MESSAGE_LENGTH);
+    const input = Array.from({ length: 6 }, () => ({ role: "user" as const, content: long }));
+    const result = sanitizeMessages(input);
+    const total = result.reduce((sum, message) => sum + message.content.length, 0);
+    expect(total).toBeLessThanOrEqual(MAX_CONVERSATION_LENGTH);
+    expect(result).toHaveLength(Math.floor(MAX_CONVERSATION_LENGTH / MAX_MESSAGE_LENGTH));
   });
 
   it("does not mutate the input messages", () => {

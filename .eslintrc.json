@@ -4,5 +4,5 @@
   "plugins": ["@typescript-eslint"],
   "extends": ["eslint:recommended", "plugin:@typescript-eslint/recommended"],
   "env": { "node": true, "es2022": true },
-  "ignorePatterns": ["node_modules/", ".next/", "coverage/"]
+  "ignorePatterns": ["node_modules/", ".next/", "coverage/", "next-env.d.ts"]
 }
