@@ -107,18 +107,30 @@ const SENSITIVE_KEYWORDS: readonly string[] = [
   "self-harm"
 ];
 
+/**
+ * Lowercases and strips apostrophes and diacritics so that transliteration
+ * variants such as "jumu'ah", "jumuʼah" and "jumuah" all match one keyword.
+ */
+function normalizeForMatching(text: string): string {
+  return text
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/['\u2018\u2019\u02bc\u02be\u02bf`\u00b4]/g, "");
+}
+
 export function isSensitiveQuestion(question: string): boolean {
-  const normalized = question.toLowerCase();
-  return SENSITIVE_KEYWORDS.some((keyword) => normalized.includes(keyword));
+  const normalized = normalizeForMatching(question);
+  return SENSITIVE_KEYWORDS.some((keyword) => normalized.includes(normalizeForMatching(keyword)));
 }
 
 /**
  * Offline keyword-matched answer used when no OpenAI key is configured.
  */
 export function answerFromKnowledge(question: string): string {
-  const normalized = question.toLowerCase();
+  const normalized = normalizeForMatching(question);
   const entry = KNOWLEDGE.find((candidate) =>
-    candidate.keywords.some((keyword) => normalized.includes(keyword))
+    candidate.keywords.some((keyword) => normalized.includes(normalizeForMatching(keyword)))
   );
   const body = entry ? entry.answer : FALLBACK_DEFAULT;
   const parts = [FALLBACK_INTRO, body];
