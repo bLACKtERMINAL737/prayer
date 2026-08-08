@@ -1,6 +1,7 @@
 import OpenAI from "openai";
 import { NextResponse } from "next/server";
-import { GUIDE, answerFromKnowledge, sanitizeMessages, type ChatMessage } from "@/lib/salah-ai";
+import { GUIDE, sanitizeMessages, type ChatMessage } from "@/lib/salah-ai";
+import { jsonError, knowledgeFallback } from "@/lib/http";
 
 const EMPTY_RESPONSE_TEXT = "I’m sorry, I could not form a response just now.";
 
@@ -10,17 +11,17 @@ export async function POST(request: Request) {
     const body = (await request.json()) as { messages?: unknown };
     messages = sanitizeMessages(body?.messages);
   } catch {
-    return NextResponse.json({ error: "Could not read the request body." }, { status: 400 });
+    return jsonError("Could not read the request body.", 400);
   }
 
   if (!messages.length) {
-    return NextResponse.json({ error: "Please enter a question." }, { status: 400 });
+    return jsonError("Please enter a question.", 400);
   }
 
   const lastMessage = messages[messages.length - 1].content;
 
   if (!process.env.OPENAI_API_KEY) {
-    return NextResponse.json({ text: answerFromKnowledge(lastMessage), fallback: true });
+    return knowledgeFallback(lastMessage);
   }
 
   try {
@@ -34,6 +35,6 @@ export async function POST(request: Request) {
     });
     return NextResponse.json({ text: response.output_text || EMPTY_RESPONSE_TEXT });
   } catch {
-    return NextResponse.json({ text: answerFromKnowledge(lastMessage), fallback: true });
+    return knowledgeFallback(lastMessage);
   }
 }
