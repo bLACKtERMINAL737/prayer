@@ -5,6 +5,8 @@ export function jsonError(message: string, status: number) {
   return NextResponse.json({ error: message }, { status });
 }
 
-export function knowledgeFallback(question: string) {
-  return NextResponse.json({ text: answerFromKnowledge(question), fallback: true });
+export type FallbackReason = "not_configured" | "empty_response" | "upstream_error";
+
+export function knowledgeFallback(question: string, reason: FallbackReason) {
+  return NextResponse.json({ text: answerFromKnowledge(question), fallback: true, reason });
 }

@@ -3,8 +3,20 @@ import { FALLBACK_DEFAULT, FALLBACK_INTRO, GUIDE } from "@/lib/salah-ai";
 
 const create = vi.fn();
 
+class MockAPIError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+    public type = "invalid_request_error",
+    public code: string | null = null
+  ) {
+    super(message);
+  }
+}
+
 vi.mock("openai", () => ({
   default: class MockOpenAI {
+    static APIError = MockAPIError;
     constructor(public options: { apiKey?: string }) {}
     responses = { create };
   }
@@ -99,14 +111,29 @@ describe("POST /api/salah-ai", () => {
     expect(create.mock.calls[0][0]).toMatchObject({ model: "gpt-5-mini" });
   });
 
-  it("returns a friendly placeholder when the model responds with empty text", async () => {
+  it("falls back to the knowledge engine when the model responds with empty text", async () => {
     process.env.OPENAI_API_KEY = "test-key";
-    create.mockResolvedValue({ output_text: "" });
+    create.mockResolvedValue({ output_text: "   " });
 
-    const response = await POST(jsonRequest({ messages: [{ role: "user", content: "salam" }] }));
+    const response = await POST(jsonRequest({ messages: [{ role: "user", content: "When is Fajr?" }] }));
 
-    const payload = (await response.json()) as { text: string };
-    expect(payload.text).toContain("could not form a response");
+    expect(response.status).toBe(200);
+    const payload = (await response.json()) as { text: string; fallback: boolean; reason: string };
+    expect(payload.fallback).toBe(true);
+    expect(payload.reason).toBe("empty_response");
+    expect(payload.text).toContain("Fajr is the two-rak'ah");
+  });
+
+  it("propagates a credential failure instead of hiding it behind a fallback answer", async () => {
+    process.env.OPENAI_API_KEY = "bad-key";
+    create.mockRejectedValue(new MockAPIError(401, "invalid api key"));
+
+    const response = await POST(jsonRequest({ messages: [{ role: "user", content: "Tell me about zakat" }] }));
+
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toEqual({
+      error: "Salah AI is misconfigured. Please check the server credentials."
+    });
   });
 
   it("falls back to the knowledge engine when the model call fails", async () => {
@@ -116,8 +143,9 @@ describe("POST /api/salah-ai", () => {
     const response = await POST(jsonRequest({ messages: [{ role: "user", content: "Tell me about zakat" }] }));
 
     expect(response.status).toBe(200);
-    const payload = (await response.json()) as { text: string; fallback: boolean };
+    const payload = (await response.json()) as { text: string; fallback: boolean; reason: string };
     expect(payload.fallback).toBe(true);
+    expect(payload.reason).toBe("upstream_error");
     expect(payload.text).toContain("2.5%");
   });
 });

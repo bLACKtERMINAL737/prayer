@@ -3,14 +3,26 @@ import { NextResponse } from "next/server";
 import { GUIDE, sanitizeMessages, type ChatMessage } from "@/lib/salah-ai";
 import { jsonError, knowledgeFallback } from "@/lib/http";
 
-const EMPTY_RESPONSE_TEXT = "I’m sorry, I could not form a response just now.";
+function logFailure(context: string, error: unknown): void {
+  if (error instanceof OpenAI.APIError) {
+    console.error(`[salah-ai] ${context}`, {
+      status: error.status,
+      type: error.type,
+      code: error.code,
+      message: error.message
+    });
+    return;
+  }
+  console.error(`[salah-ai] ${context}`, error);
+}
 
 export async function POST(request: Request) {
   let messages: ChatMessage[];
   try {
     const body = (await request.json()) as { messages?: unknown };
     messages = sanitizeMessages(body?.messages);
-  } catch {
+  } catch (error) {
+    logFailure("could not read the request body", error);
     return jsonError("Could not read the request body.", 400);
   }
 
@@ -21,7 +33,7 @@ export async function POST(request: Request) {
   const lastMessage = messages[messages.length - 1].content;
 
   if (!process.env.OPENAI_API_KEY) {
-    return knowledgeFallback(lastMessage);
+    return knowledgeFallback(lastMessage, "not_configured");
   }
 
   try {
@@ -33,8 +45,21 @@ export async function POST(request: Request) {
       max_output_tokens: 650,
       store: false
     });
-    return NextResponse.json({ text: response.output_text || EMPTY_RESPONSE_TEXT });
-  } catch {
-    return knowledgeFallback(lastMessage);
+
+    const text = response.output_text?.trim();
+    if (!text) {
+      logFailure("model returned no output text", { id: response.id });
+      return knowledgeFallback(lastMessage, "empty_response");
+    }
+
+    return NextResponse.json({ text });
+  } catch (error) {
+    logFailure("model call failed", error);
+
+    if (error instanceof OpenAI.APIError && (error.status === 401 || error.status === 403)) {
+      return jsonError("Salah AI is misconfigured. Please check the server credentials.", 503);
+    }
+
+    return knowledgeFallback(lastMessage, "upstream_error");
   }
 }
