@@ -3,9 +3,30 @@ import { NextResponse } from "next/server";
 import { GUIDE, answerFromKnowledge, sanitizeMessages, type ChatMessage } from "@/lib/salah-ai";
 import { RATE_LIMIT_WINDOW_MS, clientKey, rateLimited } from "@/lib/rate-limit";
 
-const EMPTY_RESPONSE_TEXT = "I’m sorry, I could not form a response just now.";
+type FallbackReason = "not_configured" | "empty_response" | "upstream_error";
+
 const MAX_BODY_BYTES = 32 * 1024;
 const NO_STORE = { "cache-control": "no-store" } as const;
+
+function logFailure(context: string, error: unknown): void {
+  if (error instanceof OpenAI.APIError) {
+    console.error(`[salah-ai] ${context}`, {
+      status: error.status,
+      type: error.type,
+      code: error.code,
+      message: error.message
+    });
+    return;
+  }
+  console.error(`[salah-ai] ${context}`, error);
+}
+
+function knowledgeFallback(question: string, reason: FallbackReason) {
+  return NextResponse.json(
+    { text: answerFromKnowledge(question), fallback: true, reason },
+    { headers: NO_STORE }
+  );
+}
 
 export async function POST(request: Request) {
   if (rateLimited(clientKey(request))) {
@@ -27,7 +48,8 @@ export async function POST(request: Request) {
     }
     const body = JSON.parse(raw) as { messages?: unknown };
     messages = sanitizeMessages(body?.messages);
-  } catch {
+  } catch (error) {
+    logFailure("could not read the request body", error);
     return NextResponse.json({ error: "Could not read the request body." }, { status: 400, headers: NO_STORE });
   }
 
@@ -38,7 +60,7 @@ export async function POST(request: Request) {
   const lastMessage = messages[messages.length - 1].content;
 
   if (!process.env.OPENAI_API_KEY) {
-    return NextResponse.json({ text: answerFromKnowledge(lastMessage), fallback: true }, { headers: NO_STORE });
+    return knowledgeFallback(lastMessage, "not_configured");
   }
 
   try {
@@ -50,9 +72,24 @@ export async function POST(request: Request) {
       max_output_tokens: 650,
       store: false
     });
-    return NextResponse.json({ text: response.output_text || EMPTY_RESPONSE_TEXT }, { headers: NO_STORE });
+
+    const text = response.output_text?.trim();
+    if (!text) {
+      logFailure("model returned no output text", { id: response.id });
+      return knowledgeFallback(lastMessage, "empty_response");
+    }
+
+    return NextResponse.json({ text }, { headers: NO_STORE });
   } catch (error) {
-    console.error("Salah AI model call failed", error);
-    return NextResponse.json({ text: answerFromKnowledge(lastMessage), fallback: true }, { headers: NO_STORE });
+    logFailure("model call failed", error);
+
+    if (error instanceof OpenAI.APIError && (error.status === 401 || error.status === 403)) {
+      return NextResponse.json(
+        { error: "Salah AI is misconfigured. Please check the server credentials." },
+        { status: 503, headers: NO_STORE }
+      );
+    }
+
+    return knowledgeFallback(lastMessage, "upstream_error");
   }
 }
