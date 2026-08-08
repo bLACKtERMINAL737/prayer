@@ -81,6 +81,17 @@ describe("answerFromKnowledge", () => {
     expect(answerFromKnowledge("how much zakat do I owe")).toContain("2.5%");
   });
 
+  it("matches transliteration variants written with apostrophes or diacritics", () => {
+    for (const question of [
+      "How is jumu'ah prayer performed?",
+      "How is jumu\u2019ah prayer performed?",
+      "How is jumuah prayer performed?"
+    ]) {
+      expect(answerFromKnowledge(question)).toContain("replaces Dhuhr on Friday");
+    }
+    expect(answerFromKnowledge("what is wud\u016b'?")).toContain("Wudu is washing");
+  });
+
   it("falls back to the default answer when nothing matches", () => {
     expect(answerFromKnowledge("what is the weather tomorrow")).toContain(FALLBACK_DEFAULT);
   });
