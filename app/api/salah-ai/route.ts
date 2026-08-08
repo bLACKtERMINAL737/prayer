@@ -1,8 +1,7 @@
 import OpenAI from "openai";
 import { NextResponse } from "next/server";
-import { GUIDE, answerFromKnowledge, sanitizeMessages, type ChatMessage } from "@/lib/salah-ai";
-
-type FallbackReason = "not_configured" | "empty_response" | "upstream_error";
+import { GUIDE, sanitizeMessages, type ChatMessage } from "@/lib/salah-ai";
+import { jsonError, knowledgeFallback } from "@/lib/http";
 
 function logFailure(context: string, error: unknown): void {
   if (error instanceof OpenAI.APIError) {
@@ -17,10 +16,6 @@ function logFailure(context: string, error: unknown): void {
   console.error(`[salah-ai] ${context}`, error);
 }
 
-function knowledgeFallback(question: string, reason: FallbackReason) {
-  return NextResponse.json({ text: answerFromKnowledge(question), fallback: true, reason });
-}
-
 export async function POST(request: Request) {
   let messages: ChatMessage[];
   try {
@@ -28,11 +23,11 @@ export async function POST(request: Request) {
     messages = sanitizeMessages(body?.messages);
   } catch (error) {
     logFailure("could not read the request body", error);
-    return NextResponse.json({ error: "Could not read the request body." }, { status: 400 });
+    return jsonError("Could not read the request body.", 400);
   }
 
   if (!messages.length) {
-    return NextResponse.json({ error: "Please enter a question." }, { status: 400 });
+    return jsonError("Please enter a question.", 400);
   }
 
   const lastMessage = messages[messages.length - 1].content;
@@ -62,10 +57,7 @@ export async function POST(request: Request) {
     logFailure("model call failed", error);
 
     if (error instanceof OpenAI.APIError && (error.status === 401 || error.status === 403)) {
-      return NextResponse.json(
-        { error: "Salah AI is misconfigured. Please check the server credentials." },
-        { status: 503 }
-      );
+      return jsonError("Salah AI is misconfigured. Please check the server credentials.", 503);
     }
 
     return knowledgeFallback(lastMessage, "upstream_error");
