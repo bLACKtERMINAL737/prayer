@@ -78,8 +78,15 @@ const topics: Topic[] = [
 const defaultAnswer =
   "I can help with the basics of prayer, wudu, prayer times, fasting, duas, and Quran reflection. Salah AI's full conversational mode needs an OpenAI API key to be configured; in the meantime, try asking about something specific such as the number of rak'ahs in a prayer or the steps of wudu.";
 
+/** Lowercases and drops apostrophes so "rak'ah" and "rakah" match the same keyword. */
+function normalize(text: string): string {
+  return text.toLowerCase().replace(/['’`\u02bc]/g, "");
+}
+
 export function answerOffline(question: string): string {
-  const normalized = question.toLowerCase();
-  const match = topics.find((topic) => topic.keywords.some((keyword) => normalized.includes(keyword)));
+  const normalized = normalize(question);
+  const match = topics.find((topic) =>
+    topic.keywords.some((keyword) => normalized.includes(normalize(keyword)))
+  );
   return `${match ? match.answer : defaultAnswer}\n\n${scholarNote}`;
 }
