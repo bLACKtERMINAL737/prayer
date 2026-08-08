@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FALLBACK_DEFAULT, FALLBACK_INTRO, GUIDE } from "@/lib/salah-ai";
+import { RATE_LIMIT_MAX_REQUESTS, resetRateLimits } from "@/lib/rate-limit";
 
 const create = vi.fn();
 
@@ -12,16 +13,17 @@ vi.mock("openai", () => ({
 
 const { POST } = await import("@/app/api/salah-ai/route");
 
-function jsonRequest(body: unknown): Request {
+function jsonRequest(body: unknown, ip = "203.0.113.1"): Request {
   return new Request("http://localhost/api/salah-ai", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", "x-forwarded-for": ip },
     body: JSON.stringify(body)
   });
 }
 
 describe("POST /api/salah-ai", () => {
   beforeEach(() => {
+    resetRateLimits();
     create.mockReset();
     delete process.env.OPENAI_API_KEY;
     delete process.env.OPENAI_MODEL;
@@ -30,6 +32,38 @@ describe("POST /api/salah-ai", () => {
   afterEach(() => {
     delete process.env.OPENAI_API_KEY;
     delete process.env.OPENAI_MODEL;
+  });
+
+  it("throttles a client that exceeds the request budget", async () => {
+    const body = { messages: [{ role: "user", content: "salam" }] };
+    for (let attempt = 0; attempt < RATE_LIMIT_MAX_REQUESTS; attempt += 1) {
+      const allowed = await POST(jsonRequest(body, "198.51.100.7"));
+      expect(allowed.status).toBe(200);
+    }
+
+    const blocked = await POST(jsonRequest(body, "198.51.100.7"));
+    expect(blocked.status).toBe(429);
+    expect(blocked.headers.get("retry-after")).toBe("60");
+
+    const otherClient = await POST(jsonRequest(body, "198.51.100.8"));
+    expect(otherClient.status).toBe(200);
+  });
+
+  it("rejects an oversized body without parsing it", async () => {
+    const request = new Request("http://localhost/api/salah-ai", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.9" },
+      body: JSON.stringify({ messages: [{ role: "user", content: "a".repeat(64 * 1024) }] })
+    });
+
+    const response = await POST(request);
+    expect(response.status).toBe(413);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("marks responses as non-cacheable", async () => {
+    const response = await POST(jsonRequest({ messages: [{ role: "user", content: "salam" }] }));
+    expect(response.headers.get("cache-control")).toBe("no-store");
   });
 
   it("returns 400 when the body is not valid JSON", async () => {
